@@ -1,0 +1,28 @@
+id = "rogue-trader"
+display_name = "Warhammer 40,000: Rogue Trader"
+short_name = "Rogue Trader"
+steam_appid = 2186680
+installdir = "Warhammer 40,000 Rogue Trader"
+executable = "WH40KRT.exe"
+steam_drive = "s"
+aliases = ["rt"]
+
+[modfinder]
+repo = "CasDragon/ModFinder"
+asset = "Modfinder.zip"
+window_title = "ModFinder RT"
+settings_file = "{prefix}/drive_c/users/steamuser/AppData/Local/ModfinderRT/Settings.json"
+auto_path_key = "AutoRTPath"
+manual_path_key = "RTPath"
+desktop_id = "owlcat-modfinder-rogue-trader"
+icon = "rogue-trader.png"
+
+[paths]
+umm_mods = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Warhammer 40000 Rogue Trader/UnityModManager"
+umm_params = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Warhammer 40000 Rogue Trader/UnityModManager/Params.xml"
+owlcat_mods = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Warhammer 40000 Rogue Trader/Modifications"
+portraits = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Warhammer 40000 Rogue Trader/Portraits"
+missing_mod_infra_hint = "Rogue Trader initializes its bundled Unity Mod Manager data when the game is launched. Launch the game once first."
+
+[dotnet]
+version = "10.0.16"

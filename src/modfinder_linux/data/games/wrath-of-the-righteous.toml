@@ -1,0 +1,28 @@
+id = "wrath-of-the-righteous"
+display_name = "Pathfinder: Wrath of the Righteous"
+short_name = "Wrath of the Righteous"
+steam_appid = 1184370
+installdir = "Pathfinder Second Adventure"
+executable = "Wrath.exe"
+steam_drive = "s"
+aliases = ["wrath", "wotr"]
+
+[modfinder]
+repo = "Pathfinder-WOTR-Modding-Community/ModFinder"
+asset = "ModFinder.zip"
+window_title = "MainWindow"
+settings_file = "{prefix}/drive_c/users/steamuser/AppData/Local/Modfinder/Settings.json"
+auto_path_key = "AutoWrathPath"
+manual_path_key = "WrathPath"
+desktop_id = "owlcat-modfinder-wrath"
+icon = "wrath-of-the-righteous.png"
+
+[paths]
+umm_mods = "{game}/Mods"
+umm_params = "{game}/Wrath_Data/Managed/UnityModManager/Params.xml"
+owlcat_mods = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Pathfinder Wrath Of The Righteous/Modifications"
+portraits = "{prefix}/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Pathfinder Wrath Of The Righteous/Portraits"
+missing_mod_infra_hint = "Install Unity Mod Manager for Wrath of the Righteous and launch the game once first."
+
+[dotnet]
+version = "10.0.16"
