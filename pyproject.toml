@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "owlcat-modfinder-linux"
-version = "0.1.1"
+version = "0.1.2"
 description = "Linux/Proton launcher and installer for Owlcat ModFinder variants"
 readme = "README.md"
 requires-python = ">=3.11"

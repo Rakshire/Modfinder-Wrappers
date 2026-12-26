@@ -1,14 +1,16 @@
 """Feature-detected workaround for the Wine XDnD signed-coordinate bug.
 
-GE-Proton builds based on vulnerable Wine code unpack XDnD's signed 16-bit
-coordinates as unsigned values.  On multi-monitor layouts where a display is
+Proton 10 and 11 builds based on vulnerable Wine code unpack XDnD's signed
+16-bit coordinates as unsigned values.  On multi-monitor layouts where a display is
 left of or above the primary monitor, valid negative coordinates become huge
 positive values and WPF never sees a valid drop target.
 
 Wine upstream fixed this in commit e45f9ad9 by sign-extending the coordinate
 words.  This module performs the equivalent two-instruction byte patch on a
-cached copy of win32u.so only when the exact vulnerable machine-code sequence
-is present.  The user's Proton installation is never modified.
+cached copy of win32u.so only when an exact known vulnerable machine-code
+sequence is present.  The user's Proton installation is never modified.
+
+Proton 9 and older pass these coordinates as full integers and are unaffected.
 """
 
 from __future__ import annotations
@@ -20,12 +22,25 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-UNSIGNED_COORDS = bytes.fromhex(
-    "44 0f b7 fb 41 89 de 31 c0 45 31 e4 41 c1 ee 10"
+# (vulnerable, fixed) code in win32u's drag_drop_call.  Each fix turns movzx into
+# movsx for x and shr into sar for y, without changing instruction lengths.
+SIGNATURES = tuple(
+    (bytes.fromhex(vulnerable), bytes.fromhex(fixed))
+    for vulnerable, fixed in (
+        # Proton 11, and later GE-Proton 10 builds
+        (
+            "44 0f b7 fb 41 89 de 31 c0 45 31 e4 41 c1 ee 10",
+            "44 0f bf fb 41 89 de 31 c0 45 31 e4 41 c1 fe 10",
+        ),
+        # Valve Proton 10.0, and earlier GE-Proton 10 builds
+        (
+            "41 89 dc 44 0f b7 eb 66 0f ef c0 4c 89 5d b0 41 c1 ec 10 4d 89 ee",
+            "41 89 dc 44 0f bf eb 66 0f ef c0 4c 89 5d b0 41 c1 fc 10 4d 89 ee",
+        ),
+    )
 )
-SIGNED_COORDS = bytes.fromhex(
-    "44 0f bf fb 41 89 de 31 c0 45 31 e4 41 c1 fe 10"
-)
+# The function's name is embedded for tracing in every build that contains it.
+AFFECTED_FUNCTION = b"drag_drop_call"
 
 
 @dataclass(frozen=True)
@@ -46,27 +61,33 @@ def _analyze(source: Path, cache_dir: Path) -> tuple[PatchResult, bytes | None]:
     except OSError as exc:
         return PatchResult("error", None, f"unable to read {source}: {exc}"), None
 
-    unsigned_matches = data.count(UNSIGNED_COORDS)
-    if unsigned_matches == 0:
-        if SIGNED_COORDS in data:
+    matches = [(old, new) for old, new in SIGNATURES for _ in range(data.count(old))]
+    if not matches:
+        if any(new in data for _old, new in SIGNATURES):
             return PatchResult(
                 "already-fixed",
                 None,
                 "this Wine build already contains the signed drag-coordinate fix",
+            ), None
+        if AFFECTED_FUNCTION not in data:
+            return PatchResult(
+                "not-affected",
+                None,
+                "this Wine build predates the drag-coordinate bug",
             ), None
         return PatchResult(
             "unrecognized",
             None,
             "win32u.so does not contain the recognized vulnerable or fixed byte sequence",
         ), None
-    if unsigned_matches != 1:
+    if len(matches) != 1:
         return PatchResult(
             "unrecognized",
             None,
-            f"win32u.so contains {unsigned_matches} vulnerable byte sequences; not patching",
+            f"win32u.so contains {len(matches)} vulnerable byte sequences; not patching",
         ), None
 
-    patched = data.replace(UNSIGNED_COORDS, SIGNED_COORDS, 1)
+    patched = data.replace(*matches[0], 1)
     digest = hashlib.sha256(data).hexdigest()[:16]
     output = cache_dir / f"win32u-dndfix-{digest}.so"
     try:

@@ -86,7 +86,7 @@ def gather_checks(context: GameContext, app_dir: Path, cache_dir: Path) -> list[
 
     if context.win32u_so and context.win32u_so.is_file():
         patch = inspect_win32u_patch(context.win32u_so, cache_dir)
-        status = "ok" if patch.status in {"patch-needed", "cached", "already-fixed"} else "warn"
+        status = "ok" if patch.status in {"patch-needed", "cached", "already-fixed", "not-affected"} else "warn"
         checks.append(CheckResult("Wine drag-and-drop", status, patch.message))
     else:
         checks.append(CheckResult("Wine drag-and-drop", "warn", "win32u.so was not found for the selected Proton runtime"))

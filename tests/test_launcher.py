@@ -7,7 +7,7 @@ from unittest.mock import patch
 from modfinder_linux.games import game_directory, load_game
 from modfinder_linux.launcher import prepare_launch
 from modfinder_linux.steam import GameContext
-from modfinder_linux.wine_dnd import UNSIGNED_COORDS, bwrap_problem
+from modfinder_linux.wine_dnd import SIGNATURES, bwrap_problem
 
 
 class LauncherTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class LauncherTests(unittest.TestCase):
         self.prefix.mkdir()
         self.cache = self.root / "cache"
         self.win32u = self.root / "win32u.so"
-        self.win32u.write_bytes(b"x" + UNSIGNED_COORDS)
+        self.win32u.write_bytes(b"x" + SIGNATURES[0][0])
         self.wine = self.root / "wine"
         patcher = patch("modfinder_linux.launcher.validate_for_launch", return_value=[])
         patcher.start()

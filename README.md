@@ -48,8 +48,8 @@ standard library.
 ## Platform support
 
 The project has been developed and validated on a Fedora-based x86_64
-distribution with native Steam, using GE-Proton 11, Proton Experimental, and
-Proton 10.  It intentionally avoids distribution-specific package manager
+distribution with native Steam, using Valve's Proton 9, 10, and Experimental
+and GE-Proton 10 and 11.  It intentionally avoids distribution-specific package manager
 operations and system APIs: discovery uses ordinary Steam configuration files
 and XDG directories, ModFinder and .NET are unpacked from upstream zip archives,
 and the game runtime is the Proton/Wine build already managed by Steam.
@@ -64,9 +64,9 @@ support guarantee.  Two parts depend more on the system:
   font libraries.  Distributions with unusual library layouts, such as NixOS,
   may need extra setup.
 - The optional drag-and-drop overlay needs a working `bubblewrap` and a
-  recognized Proton `win32u.so` binary.  Valve's Proton 10 is currently not
-  recognized, while Proton Experimental and GE-Proton 11 are.  Ubuntu 24.04 and
-  later may block `bubblewrap` by default.  Without the overlay ModFinder still
+  recognized Proton `win32u.so` binary.  Current Valve and GE builds of Proton
+  10 and 11 are recognized; Proton 9 and older do not need the fix.  Ubuntu
+  24.04 and later may block `bubblewrap` by default.  Without the overlay ModFinder still
   starts, but drag-and-drop can fail on some multi-monitor layouts.
 
 Flatpak and Snap Steam directories are searched, but launching from those
@@ -198,18 +198,23 @@ negative coordinates become huge positive values, so WPF believes the cursor is
 outside the ModFinder window and cancels the drop.
 
 Wine upstream fixed this in commit `e45f9ad9` by sign-extending those
-coordinates.  Some Proton builds still contain the older machine code.
+coordinates.  Proton 10 and 11 builds, both Valve's and GE's, can still contain
+the older code.  Proton 9 and older handle these coordinates differently and are
+not affected.
 
-When the exact vulnerable `win32u.so` byte sequence is detected, this wrapper:
+When an exact known vulnerable `win32u.so` byte sequence is detected, this
+wrapper:
 
 - creates a patched copy under `~/.cache/owlcat-modfinder-linux/wine-dnd/`
 - verifies the exact byte replacement
 - overlays only that file with `bwrap --ro-bind` while launching ModFinder
 - leaves the real Proton installation untouched
 
-If the Proton build is already fixed or has an unrecognized layout, no patch is
-applied.  The patched copy is keyed by the original file's SHA-256 hash and is
-regenerated when Proton changes.
+If the Proton build is already fixed, not affected, or has an unrecognized
+layout, no patch is applied.  `doctor` reports which case applies.  If it is
+unrecognized and drops fail, try another Proton build or move ModFinder to the
+primary monitor.  The patched copy is keyed by the original file's SHA-256 hash
+and is regenerated when Proton changes.
 
 Notes:
 
