@@ -6,7 +6,89 @@ from unittest.mock import patch
 
 from modfinder_linux.config import UserConfig
 from modfinder_linux.games import game_directory, load_game
-from modfinder_linux.steam import discover_libraries, resolve_game_context
+from modfinder_linux.steam import _official_proton_names, discover_libraries, resolve_game_context
+
+
+
+def make_proton(root: Path, files: str = "files") -> Path:
+    (root / files / "bin").mkdir(parents=True)
+    (root / files / "bin" / "wine").write_text("#!/bin/sh\n", encoding="utf-8")
+    return root
+
+
+class ProtonSelectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.steam = Path(temporary.name).resolve() / "Steam"
+        self.common = self.steam / "steamapps" / "common"
+        self.compat = self.steam / "steamapps" / "compatdata" / "2186680"
+        self.compat.mkdir(parents=True)
+        (self.common / "Warhammer 40,000 Rogue Trader").mkdir(parents=True)
+        (self.steam / "config").mkdir()
+
+    def resolve(self, **mapping):
+        entries = " ".join(f'"{key.lstrip("_")}" {{ "name" "{name}" }}' for key, name in mapping.items())
+        (self.steam / "config" / "config.vdf").write_text(
+            f'"InstallConfigStore" {{ "CompatToolMapping" {{ {entries} }} }}', encoding="utf-8"
+        )
+        environment = {key: value for key, value in os.environ.items() if key != "PROTON_DIR"}
+        environment["STEAM_ROOT"] = str(self.steam)
+        with patch.dict(os.environ, environment, clear=True):
+            game = load_game(game_directory() / "rogue-trader.toml")
+            return resolve_game_context(game, user_config=UserConfig(path=self.steam / "none.toml"))
+
+    def record_last_used(self, proton: Path, files: str = "files"):
+        (self.compat / "config_info").write_text(
+            f"11.0-100\n{proton}/{files}/share/fonts/\n{proton}/{files}/lib/\n1794535548.0\nTrue\n",
+            encoding="utf-8",
+        )
+
+    def test_official_directory_names(self):
+        for directory, name in {
+            "Proton - Experimental": "proton_experimental",
+            "Proton Hotfix": "proton_hotfix",
+            "Proton 9.0 (Beta)": "proton_9",
+            "Proton 10.0": "proton_10",
+            "Proton 5.13": "proton_513",
+            "Proton 6.3": "proton_63",
+        }.items():
+            self.assertIn(name, _official_proton_names(directory))
+        self.assertNotIn("proton_5", _official_proton_names("Proton 5.13"))
+        self.assertEqual(_official_proton_names("Proton EasyAntiCheat Runtime"), ())
+
+    def test_official_proton_without_manifest_is_found(self):
+        proton = make_proton(self.common / "Proton - Experimental")
+        context = self.resolve(_2186680="proton_experimental")
+        self.assertIsNone(context.proton_error)
+        self.assertEqual(context.proton_dir, proton)
+
+    def test_64_bit_wine_is_preferred_in_older_builds(self):
+        proton = make_proton(self.common / "Proton 10.0")
+        (proton / "files" / "bin" / "wine64").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.assertEqual(self.resolve(_2186680="proton_10").wine_bin, proton / "files" / "bin" / "wine64")
+
+    def test_last_used_proton_is_found_without_a_mapping(self):
+        proton = make_proton(self.common / "Proton 8.0", "dist")
+        self.record_last_used(proton, "dist")
+        context = self.resolve()
+        self.assertIsNone(context.proton_error)
+        self.assertEqual(context.proton_dir, proton)
+
+    def test_per_game_choice_then_last_used_then_global_default(self):
+        chosen = make_proton(self.common / "Proton 10.0")
+        used = make_proton(self.common / "Proton 9.0 (Beta)")
+        default = make_proton(self.common / "Proton - Experimental")
+        self.record_last_used(used)
+        self.assertEqual(self.resolve(_2186680="proton_10", _0="proton_experimental").proton_dir, chosen)
+        self.assertEqual(self.resolve(_0="proton_experimental").proton_dir, used)
+        (self.compat / "config_info").unlink()
+        self.assertEqual(self.resolve(_0="proton_experimental").proton_dir, default)
+
+    def test_removed_last_used_proton_is_reported(self):
+        self.record_last_used(self.common / "Proton 9.0 (Beta)")
+        self.assertIn("Could not determine", self.resolve().proton_error)
+        self.assertIn("proton_9", self.resolve(_2186680="proton_9").proton_error)
 
 
 class SteamDiscoveryTests(unittest.TestCase):

@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,42 +39,56 @@ class PatchResult:
         return self.path is not None and self.status in {"patched", "cached"}
 
 
-def prepare_win32u_patch(win32u_so: str | Path, cache_dir: str | Path) -> PatchResult:
-    source = Path(win32u_so)
-    cache_dir = Path(cache_dir)
+def _analyze(source: Path, cache_dir: Path) -> tuple[PatchResult, bytes | None]:
+    """Classify win32u.so.  Patched bytes are returned only when a write is needed."""
     try:
         data = source.read_bytes()
     except OSError as exc:
-        return PatchResult("error", None, f"unable to read {source}: {exc}")
+        return PatchResult("error", None, f"unable to read {source}: {exc}"), None
 
     unsigned_matches = data.count(UNSIGNED_COORDS)
-    signed_matches = data.count(SIGNED_COORDS)
     if unsigned_matches == 0:
-        if signed_matches:
+        if SIGNED_COORDS in data:
             return PatchResult(
                 "already-fixed",
                 None,
                 "this Wine build already contains the signed drag-coordinate fix",
-            )
+            ), None
         return PatchResult(
             "unrecognized",
             None,
             "win32u.so does not contain the recognized vulnerable or fixed byte sequence",
-        )
+        ), None
     if unsigned_matches != 1:
         return PatchResult(
             "unrecognized",
             None,
             f"win32u.so contains {unsigned_matches} vulnerable byte sequences; not patching",
-        )
+        ), None
 
     patched = data.replace(UNSIGNED_COORDS, SIGNED_COORDS, 1)
     digest = hashlib.sha256(data).hexdigest()[:16]
     output = cache_dir / f"win32u-dndfix-{digest}.so"
     try:
-        cache_dir.mkdir(parents=True, exist_ok=True)
         if output.exists() and output.read_bytes() == patched:
-            return PatchResult("cached", output, f"using cached patched win32u: {output}")
+            return PatchResult("cached", output, f"using cached patched win32u: {output}"), None
+    except OSError:
+        pass
+    return PatchResult(
+        "patch-needed",
+        output,
+        "vulnerable Wine drag-coordinate code detected; the run command will create a patched overlay",
+    ), patched
+
+
+def prepare_win32u_patch(win32u_so: str | Path, cache_dir: str | Path) -> PatchResult:
+    cache_dir = Path(cache_dir)
+    result, patched = _analyze(Path(win32u_so), cache_dir)
+    if patched is None or result.path is None:
+        return result
+    output = result.path
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
         temporary = cache_dir / f".{output.name}.tmp-{os.getpid()}"
         temporary.write_bytes(patched)
         temporary.chmod(0o755)
@@ -85,49 +100,33 @@ def prepare_win32u_patch(win32u_so: str | Path, cache_dir: str | Path) -> PatchR
 
 def inspect_win32u_patch(win32u_so: str | Path, cache_dir: str | Path) -> PatchResult:
     """Inspect drag-and-drop patch state without creating cache files."""
-    source = Path(win32u_so)
-    cache_dir = Path(cache_dir)
-    try:
-        data = source.read_bytes()
-    except OSError as exc:
-        return PatchResult("error", None, f"unable to read {source}: {exc}")
-
-    unsigned_matches = data.count(UNSIGNED_COORDS)
-    signed_matches = data.count(SIGNED_COORDS)
-    if unsigned_matches == 0:
-        if signed_matches:
-            return PatchResult(
-                "already-fixed",
-                None,
-                "this Wine build already contains the signed drag-coordinate fix",
-            )
-        return PatchResult(
-            "unrecognized",
-            None,
-            "win32u.so does not contain the recognized vulnerable or fixed byte sequence",
-        )
-    if unsigned_matches != 1:
-        return PatchResult(
-            "unrecognized",
-            None,
-            f"win32u.so contains {unsigned_matches} vulnerable byte sequences; not patching",
-        )
-
-    patched = data.replace(UNSIGNED_COORDS, SIGNED_COORDS, 1)
-    digest = hashlib.sha256(data).hexdigest()[:16]
-    output = cache_dir / f"win32u-dndfix-{digest}.so"
-    if output.exists():
-        try:
-            if output.read_bytes() == patched:
-                return PatchResult("cached", output, f"using cached patched win32u: {output}")
-        except OSError:
-            pass
-    return PatchResult(
-        "patch-needed",
-        None,
-        "vulnerable Wine drag-coordinate code detected; the run command will create a patched overlay",
-    )
+    return _analyze(Path(win32u_so), Path(cache_dir))[0]
 
 
 def bwrap_path() -> str | None:
     return shutil.which("bwrap")
+
+
+def bwrap_problem() -> str | None:
+    """Return why bubblewrap cannot be used, or None when it works.
+
+    Being installed is not enough: some distributions, notably Ubuntu 24.04 and
+    later, block the unprivileged user namespaces bubblewrap depends on.
+    """
+    bwrap = bwrap_path()
+    if not bwrap:
+        return "bubblewrap (bwrap) is not installed"
+    try:
+        completed = subprocess.run(
+            [bwrap, "--dev-bind", "/", "/", "--", shutil.which("true") or "/bin/true"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"bubblewrap could not be started: {exc}"
+    if completed.returncode == 0:
+        return None
+    return f"bubblewrap is installed but not permitted to run: {completed.stderr.strip() or completed.returncode}"

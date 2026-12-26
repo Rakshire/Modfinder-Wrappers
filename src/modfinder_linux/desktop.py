@@ -21,9 +21,12 @@ class DesktopResult:
 
 def _desktop_quote(value: str) -> str:
     # Freedesktop Exec quoting is shell-like but not identical to POSIX sh.
-    # Percent signs must be doubled even inside quoted arguments.
-    value = value.replace("%", "%%")
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # Percent signs must be doubled even inside quoted arguments.  The quoting
+    # backslashes are themselves escaped by the desktop-file string format.
+    if "\n" in value or "\r" in value:
+        raise ValueError(f"path cannot be used in an application-menu entry: {value!r}")
+    quoted = re.sub(r'(["`$\\])', r"\\\1", value.replace("%", "%%"))
+    return '"' + quoted.replace("\\", "\\\\") + '"'
 
 
 _SAFE_EXEC_ARGUMENT = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
@@ -31,7 +34,7 @@ _SAFE_EXEC_ARGUMENT = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
 
 def _desktop_argument(value: str) -> str:
     value = str(value)
-    if value and _SAFE_EXEC_ARGUMENT.match(value):
+    if value and _SAFE_EXEC_ARGUMENT.fullmatch(value):
         return value.replace("%", "%%")
     return _desktop_quote(value)
 

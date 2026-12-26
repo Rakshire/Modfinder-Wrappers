@@ -41,6 +41,20 @@ class SettingsTests(unittest.TestCase):
                 prepare_modfinder_settings(context)
             self.assertEqual(path.read_text(encoding="utf-8"), "not json")
 
+    def test_unexpected_json_format_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "Settings.json"
+            path.write_text('["user data"]', encoding="utf-8")
+            context = SimpleNamespace(
+                modfinder_settings_file=path,
+                windows_game_path=r"S:\game",
+                game=SimpleNamespace(auto_path_key="AutoRTPath", manual_path_key="RTPath"),
+            )
+            with self.assertRaises(InstallError):
+                prepare_modfinder_settings(context)
+            self.assertEqual(path.read_text(encoding="utf-8"), '["user data"]')
+            self.assertEqual(list(Path(temporary).iterdir()), [path])
+
 
 if __name__ == "__main__":
     unittest.main()

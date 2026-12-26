@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from .audit import audit_game
 from .dotnet import runtime_status
 from .steam import GameContext
-from .wine_dnd import inspect_win32u_patch
+from .wine_dnd import bwrap_path, bwrap_problem, inspect_win32u_patch
 
 
 @dataclass(frozen=True)
@@ -79,10 +78,11 @@ def gather_checks(context: GameContext, app_dir: Path, cache_dir: Path) -> list[
     else:
         checks.append(CheckResult("Steam library drive", "warn", f"{link} does not exist yet", "the run command will create it"))
 
-    if shutil.which("bwrap"):
-        checks.append(CheckResult("bubblewrap", "ok", shutil.which("bwrap") or "bwrap"))
+    problem = bwrap_problem()
+    if problem is None:
+        checks.append(CheckResult("bubblewrap", "ok", bwrap_path() or "bwrap"))
     else:
-        checks.append(CheckResult("bubblewrap", "warn", "bwrap is not installed", "the launcher cannot overlay the drag-and-drop fix without it"))
+        checks.append(CheckResult("bubblewrap", "warn", problem, "ModFinder still runs, but without the drag-and-drop fix; see the README troubleshooting section"))
 
     if context.win32u_so and context.win32u_so.is_file():
         patch = inspect_win32u_patch(context.win32u_so, cache_dir)

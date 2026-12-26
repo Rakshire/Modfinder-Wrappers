@@ -1,6 +1,10 @@
+import subprocess
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from modfinder_linux.dotnet import parse_checksums, runtime_allows_version
+from modfinder_linux.dotnet import dotnet_list_runtimes, parse_checksums, runtime_allows_version
+from modfinder_linux.errors import InstallError
 
 
 class DotnetTests(unittest.TestCase):
@@ -20,6 +24,11 @@ class DotnetTests(unittest.TestCase):
         self.assertFalse(runtime_allows_version("8.0.0", "10.0.16", "Minor"))
         self.assertFalse(runtime_allows_version("8.0.0", "8.0.34", "Disable"))
         self.assertFalse(runtime_allows_version("10.0.0", "8.0.34", "Major"))
+
+    def test_slow_wine_is_an_expected_error(self):
+        with patch("modfinder_linux.dotnet.subprocess.run", side_effect=subprocess.TimeoutExpired("wine", 1)):
+            with self.assertRaises(InstallError):
+                dotnet_list_runtimes(Path("/wine"), Path("/prefix"), Path("/runtime"))
 
 
 if __name__ == "__main__":

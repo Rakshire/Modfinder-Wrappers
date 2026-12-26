@@ -29,6 +29,9 @@ class VDFTests(unittest.TestCase):
         self.assertEqual(get_ci(data, "outer"), {"CompatToolMapping": {"0": {"name": "tool"}}})
         self.assertEqual(find_key_ci(data, "compattoolmapping"), {"0": {"name": "tool"}})
 
+    def test_quoted_braces_are_values(self):
+        self.assertEqual(loads('"root" { "label" "{" "other" "}" }')["root"], {"label": "{", "other": "}"})
+
 
 if __name__ == "__main__":
     unittest.main()

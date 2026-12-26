@@ -9,9 +9,10 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import __version__
 from .errors import InstallError
 
-USER_AGENT = "owlcat-modfinder-linux/0.1"
+USER_AGENT = f"owlcat-modfinder-linux/{__version__}"
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,10 @@ class VDFError(ValueError):
     pass
 
 
+_OPEN = object()
+_CLOSE = object()
+
+
 def _tokens(text: str):
     i = 0
     n = len(text)
@@ -28,7 +32,7 @@ def _tokens(text: str):
             i = n if end < 0 else end + 1
             continue
         if ch in "{}":
-            yield ch
+            yield _OPEN if ch == "{" else _CLOSE
             i += 1
             continue
         if ch == '"':
@@ -77,21 +81,21 @@ def loads(text: str) -> dict[str, Any]:
         result: dict[str, Any] = {}
         while index < len(tokens):
             token = tokens[index]
-            if token == "}":
+            if token is _CLOSE:
                 if not nested:
                     raise VDFError("unexpected closing brace")
                 return result, index + 1
-            if token == "{":
+            if token is _OPEN:
                 raise VDFError("unexpected opening brace")
             key = token
             index += 1
             if index >= len(tokens):
                 raise VDFError(f"missing value for key {key!r}")
-            if tokens[index] == "{":
+            if tokens[index] is _OPEN:
                 value, index = parse_object(index + 1, True)
             else:
                 value = tokens[index]
-                if value == "{" or value == "}":
+                if value is _OPEN or value is _CLOSE:
                     raise VDFError(f"missing value for key {key!r}")
                 index += 1
             _add_key(result, key, value)

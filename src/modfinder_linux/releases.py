@@ -20,6 +20,9 @@ from .games import GameDefinition
 from .net import USER_AGENT, download_file, sha256_file
 
 
+INSTALL_METADATA = "MODFINDER_LINUX_INSTALL.json"
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -74,6 +77,7 @@ class InstalledModFinder:
     tag: str
     final_url: str
     managed: bool
+    backup: Path | None = None
 
 
 def managed_app_root(game: GameDefinition) -> Path:
@@ -107,13 +111,18 @@ def resolve_app_dir(
     return managed_app_root(game) / "current"
 
 
-def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
+def _check_zip_paths(archive_path: Path, destination: Path) -> None:
     destination = destination.resolve()
     with zipfile.ZipFile(archive_path) as archive:
         for member in archive.infolist():
             target = (destination / member.filename).resolve()
             if target != destination and destination not in target.parents:
                 raise InstallError(f"unsafe path in archive {archive_path}: {member.filename}")
+
+
+def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
+    _check_zip_paths(archive_path, destination)
+    with zipfile.ZipFile(archive_path) as archive:
         archive.extractall(destination)
 
 
@@ -132,7 +141,7 @@ def _finish_release_files(path: Path, tag: str, final_url: str, archive_sha256: 
     }
     if archive_sha256:
         metadata["archive_sha256"] = archive_sha256
-    (path / "MODFINDER_LINUX_INSTALL.json").write_text(
+    (path / INSTALL_METADATA).write_text(
         json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
     )
 
@@ -141,6 +150,53 @@ def _release_directory_name(tag: str) -> str:
     if not tag or tag in {".", ".."} or "\\" in tag or any(part in {"", ".", ".."} for part in tag.split("/")):
         raise InstallError(f"unsafe or unsupported release tag for local installation: {tag!r}")
     return tag.replace("/", "__")
+
+
+def _installed_tag(path: Path) -> str | None:
+    try:
+        data = json.loads((path / INSTALL_METADATA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data.get("tag") if isinstance(data, dict) else None
+
+
+def _back_up_overwritten_files(archive_path: Path, destination: Path) -> Path | None:
+    """Copy every file an extraction would overwrite into a sibling directory."""
+    with zipfile.ZipFile(archive_path) as archive:
+        names = [member.filename for member in archive.infolist() if not member.is_dir()]
+    existing = [name for name in (*names, INSTALL_METADATA) if (destination / name).is_file()]
+    if not existing:
+        return None
+    backup = destination.with_name(
+        f"{destination.name}.backup-{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+    )
+    for name in existing:
+        target = backup / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(destination / name, target)
+    return backup
+
+
+def _install_explicit(
+    game: GameDefinition, destination: Path, cache_dir: Path, tag: str, url: str, force: bool
+) -> InstalledModFinder:
+    has_modfinder = (destination / "ModFinder.exe").is_file()
+    if has_modfinder and not force and _installed_tag(destination) == tag:
+        return InstalledModFinder(destination, tag, url, managed=False)
+    if not has_modfinder and destination.exists() and (
+        not destination.is_dir() or any(destination.iterdir())
+    ):
+        raise InstallError(
+            f"{destination} is not empty and does not contain ModFinder.exe; "
+            "choose an empty directory or an existing ModFinder installation"
+        )
+    archive = download_file(url, cache_dir / "downloads" / f"{game.id}-{game.modfinder_asset}")
+    destination.mkdir(parents=True, exist_ok=True)
+    _check_zip_paths(archive.path, destination)
+    backup = _back_up_overwritten_files(archive.path, destination)
+    _safe_extract_zip(archive.path, destination)
+    _finish_release_files(destination, tag, url, sha256_file(archive.path))
+    return InstalledModFinder(destination, tag, url, managed=False, backup=backup)
 
 
 def install_modfinder(
@@ -152,12 +208,8 @@ def install_modfinder(
     tag, stable_url = latest_release_asset(game)
 
     if explicit_app_dir:
-        archive = download_file(stable_url, cache_dir / "downloads" / f"{game.id}-{game.modfinder_asset}")
         destination = Path(explicit_app_dir).expanduser().resolve(strict=False)
-        destination.mkdir(parents=True, exist_ok=True)
-        _safe_extract_zip(archive.path, destination)
-        _finish_release_files(destination, tag, stable_url, sha256_file(archive.path))
-        return InstalledModFinder(destination, tag, stable_url, managed=False)
+        return _install_explicit(game, destination, cache_dir, tag, stable_url, force)
 
     app_root = managed_app_root(game)
     releases_dir = app_root / "releases"

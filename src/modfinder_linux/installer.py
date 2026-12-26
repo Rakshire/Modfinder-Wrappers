@@ -59,6 +59,7 @@ def install_game(
     if verification.returncode != 0 or "Microsoft.WindowsDesktop.App" not in verification.stdout:
         raise InstallError(
             "the private .NET runtime did not verify inside the Proton prefix. "
+            "If the game is open, close it and try again. "
             f"exit={verification.returncode}; output={runtime_output}"
         )
 

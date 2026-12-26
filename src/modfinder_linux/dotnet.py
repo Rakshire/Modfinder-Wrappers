@@ -25,6 +25,7 @@ from .errors import InstallError
 from .net import download_file, sha512_file
 
 MINIMUM_MAJOR = 8
+WINE_VERIFY_TIMEOUT = 180
 
 
 @dataclass(frozen=True)
@@ -291,18 +292,38 @@ def validate_modfinder_runtimeconfig(app_dir: Path, available_version: str) -> s
     return f"requires Windows Desktop Runtime {required}, rollForward={roll_forward}"
 
 
-def dotnet_list_runtimes(wine_bin: Path, prefix: Path, runtime_root: Path) -> subprocess.CompletedProcess[str]:
+def wine_environment(prefix: Path, runtime_windows_root: str | None) -> dict[str, str]:
+    """Environment for running Proton's Wine directly in a game prefix.
+
+    Every process in a prefix must use the same synchronization mode.  Proton 10
+    and older enable fsync/esync by default, so match that; otherwise ModFinder
+    and the game cannot run at the same time.  Newer builds prefer ntsync.
+    """
     env = os.environ.copy()
     env["WINEPREFIX"] = str(prefix)
-    env["WINEDEBUG"] = "-all"
+    env.setdefault("WINEDEBUG", "-all")
+    env.setdefault("WINEFSYNC", "1")
+    env.setdefault("WINEESYNC", "1")
+    if runtime_windows_root:
+        env["DOTNET_ROOT"] = runtime_windows_root
+    return env
+
+
+def dotnet_list_runtimes(wine_bin: Path, prefix: Path, runtime_root: Path) -> subprocess.CompletedProcess[str]:
     windows_root = windows_z_path(runtime_root)
-    env["DOTNET_ROOT"] = windows_root
-    return subprocess.run(
-        [str(wine_bin), windows_root + r"\dotnet.exe", "--list-runtimes"],
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=20,
-        check=False,
-    )
+    env = wine_environment(prefix, windows_root)
+    try:
+        return subprocess.run(
+            [str(wine_bin), windows_root + r"\dotnet.exe", "--list-runtimes"],
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=WINE_VERIFY_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise InstallError(
+            f"Wine did not finish verifying the .NET runtime within {WINE_VERIFY_TIMEOUT} seconds. "
+            "Launch the game once through Steam, close it, and run install again."
+        ) from exc

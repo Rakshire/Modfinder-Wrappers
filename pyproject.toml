@@ -1,18 +1,18 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "owlcat-modfinder-linux"
-version = "0.1.0"
+version = "0.1.1"
 description = "Linux/Proton launcher and installer for Owlcat ModFinder variants"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "AGPL-3.0-or-later"}
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE", "licenses/*.txt"]
 authors = [{name = "owlcat-modfinder-linux contributors"}]
 classifiers = [
   "Intended Audience :: End Users/Desktop",
-  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Topic :: Games/Entertainment",

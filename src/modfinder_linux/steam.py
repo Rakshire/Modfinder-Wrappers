@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -231,7 +232,8 @@ def find_game_install(game: GameDefinition, libraries: Iterable[Path]) -> GameIn
     )
 
 
-def configured_compat_tool_name(steam_root: Path, appid: int) -> str | None:
+def configured_compat_tool_name(steam_root: Path, key: str | int) -> str | None:
+    """Return the tool mapped to an app id, or to "0" for Steam's global default."""
     config_file = steam_root / "config" / "config.vdf"
     if not config_file.exists():
         return None
@@ -242,13 +244,9 @@ def configured_compat_tool_name(steam_root: Path, appid: int) -> str | None:
     mapping = find_key_ci(data, "CompatToolMapping")
     if not isinstance(mapping, dict):
         return None
-    for key in (str(appid), "0"):
-        entry = get_ci(mapping, key)
-        if isinstance(entry, dict):
-            name = get_ci(entry, "name")
-            if isinstance(name, str) and name:
-                return name
-    return None
+    entry = get_ci(mapping, str(key))
+    name = get_ci(entry, "name") if isinstance(entry, dict) else None
+    return name if isinstance(name, str) and name else None
 
 
 def _tool_binary_candidates(root: Path) -> tuple[Path, Path]:
@@ -265,7 +263,10 @@ def _tool_binary_candidates(root: Path) -> tuple[Path, Path]:
         base / "lib64" / "wine" / "x86_64-unix" / "win32u.so",
     )
     win32u = next((path for path in win32u_candidates if path.exists()), win32u_candidates[0])
-    return base / "bin" / "wine", win32u
+    # Proton 10 and older ship a 32-bit "wine" plus "wine64"; newer builds only
+    # have a 64-bit "wine".  ModFinder and its .NET runtime are 64-bit.
+    wine64 = base / "bin" / "wine64"
+    return wine64 if wine64.is_file() else base / "bin" / "wine", win32u
 
 
 def _read_compat_manifest(manifest: Path) -> list[tuple[str, Path]]:
@@ -287,6 +288,44 @@ def _read_compat_manifest(manifest: Path) -> list[tuple[str, Path]]:
         root = base if install_path == "." else (base / install_path)
         result.append((str(name), root.resolve(strict=False)))
     return result
+
+
+def _official_proton_names(directory_name: str) -> tuple[str, ...]:
+    """Map a Valve Proton directory to the internal names Steam's config uses.
+
+    Valve's own builds have no compatibilitytool.vdf.  Steam refers to them as
+    proton_experimental, proton_hotfix, proton_9 ("Proton 9.0 (Beta)") or
+    proton_513 ("Proton 5.13").
+    """
+    folded = directory_name.casefold()
+    if folded == "proton - experimental":
+        return ("proton_experimental",)
+    if folded == "proton hotfix":
+        return ("proton_hotfix",)
+    match = re.match(r"proton (\d+)\.(\d+)\b", folded)
+    if not match:
+        return ()
+    major, minor = match.groups()
+    names = (f"proton_{major}{minor}",)
+    return (f"proton_{major}", *names) if minor == "0" else names
+
+
+def last_used_proton(compat_data: Path) -> ProtonTool | None:
+    """Return the Proton build that last ran this prefix, if still installed.
+
+    Proton records its own resource paths in compatdata/<appid>/config_info.
+    """
+    try:
+        lines = (compat_data / "config_info").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if not line.startswith("/"):
+            continue
+        for parent in Path(line).parents:
+            if parent.name in {"files", "dist"} and (parent / "bin" / "wine").is_file():
+                return _proton_override_path(parent.parent)
+    return None
 
 
 def discover_proton_tools(steam_root: Path, libraries: Iterable[Path]) -> dict[str, ProtonTool]:
@@ -333,6 +372,10 @@ def discover_proton_tools(steam_root: Path, libraries: Iterable[Path]) -> dict[s
             if manifest and manifest.exists():
                 for name, root in _read_compat_manifest(manifest):
                     add(name, root)
+            elif child.is_dir():
+                if _tool_binary_candidates(child)[0].is_file():
+                    for name in _official_proton_names(child.name):
+                        add(name, child)
     return tools
 
 
@@ -351,12 +394,29 @@ def _configured_value_for_game(values, game: GameDefinition) -> str | None:
     return None
 
 
+def _find_named_tool(
+    name: str | None,
+    tools: dict[str, ProtonTool],
+    steam_root: Path,
+    libraries: Iterable[Path],
+) -> ProtonTool | None:
+    if not name:
+        return None
+    if name in tools:
+        return tools[name]
+    for parent in (steam_root / "compatibilitytools.d", *(lib / "steamapps" / "common" for lib in libraries)):
+        if (parent / name).is_dir():
+            return _proton_override_path(parent / name)
+    return None
+
+
 def resolve_proton(
     steam_root: Path,
     libraries: Iterable[Path],
     game: GameDefinition,
     user_config: UserConfig | None = None,
     cli_override: str | Path | None = None,
+    compat_data: Path | None = None,
 ) -> ProtonTool:
     override = cli_override or os.environ.get("PROTON_DIR")
     if override:
@@ -366,27 +426,26 @@ def resolve_proton(
         if configured:
             return _proton_override_path(configured)
 
-    tool_name = configured_compat_tool_name(steam_root, game.steam_appid)
-    if not tool_name:
-        raise DiscoveryError(
-            f"Steam does not report a compatibility tool for app {game.steam_appid}. "
-            "Launch the game once or pass --proton-dir."
-        )
+    # A per-game choice wins.  Without one Steam may pick a Valve-recommended
+    # build instead of the global default, so prefer what actually ran the game.
     tools = discover_proton_tools(steam_root, libraries)
-    tool = tools.get(tool_name)
+    chosen = configured_compat_tool_name(steam_root, game.steam_appid)
+    default = configured_compat_tool_name(steam_root, 0)
+    tool = (
+        _find_named_tool(chosen, tools, steam_root, libraries)
+        or (last_used_proton(compat_data) if compat_data else None)
+        or _find_named_tool(default, tools, steam_root, libraries)
+    )
     if tool:
         return tool
-
-    direct = steam_root / "compatibilitytools.d" / tool_name
-    if direct.is_dir():
-        return _proton_override_path(direct)
-    for library in libraries:
-        direct = library / "steamapps" / "common" / tool_name
-        if direct.is_dir():
-            return _proton_override_path(direct)
+    if chosen or default:
+        raise DiscoveryError(
+            f"Steam is configured to use Proton tool {chosen or default!r}, but it was not found. "
+            "Install it in Steam and launch the game once, or pass --proton-dir."
+        )
     raise DiscoveryError(
-        f"Steam is configured to use Proton tool {tool_name!r}, but it was not found. "
-        "Pass --proton-dir or configure a proton override."
+        f"Could not determine which Proton build runs app {game.steam_appid}. "
+        "Launch the game once through Steam, or pass --proton-dir."
     )
 
 
@@ -428,6 +487,7 @@ def resolve_game_context(
             game,
             user_config=user_config,
             cli_override=proton_override,
+            compat_data=install.compat_data,
         )
         proton_name = proton.name
         proton_dir = proton.root

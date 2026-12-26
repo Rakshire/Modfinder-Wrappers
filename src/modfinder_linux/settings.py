@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +24,13 @@ def prepare_modfinder_settings(context: GameContext) -> tuple[Path, bool]:
     if path.exists():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8-sig"))
-            if isinstance(loaded, dict):
-                data = loaded
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             # Never replace an unreadable settings file silently; it may contain
             # the user's Nexus API key or a manually selected game path.
             raise InstallError(f"ModFinder settings file exists but cannot be read: {path}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise InstallError(f"ModFinder settings file has an unexpected format; not replacing it: {path}")
+        data = loaded
 
     changed = False
     wanted = context.windows_game_path
@@ -39,6 +42,14 @@ def prepare_modfinder_settings(context: GameContext) -> tuple[Path, bool]:
 
     if changed or not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        target = path.resolve()
+        temporary = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+        try:
+            temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            if target.exists():
+                shutil.copymode(target, temporary)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
         changed = True
     return path, changed

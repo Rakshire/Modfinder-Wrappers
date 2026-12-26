@@ -102,6 +102,8 @@ def cmd_install(args) -> int:
         entrypoint=entrypoint_path(),
     )
     print(f"ModFinder:  {summary.modfinder.path} ({summary.modfinder.tag})")
+    if summary.modfinder.backup:
+        print(f"Backup:     replaced files were saved in {summary.modfinder.backup}")
     print(f".NET:       {summary.dotnet_root} ({'installed/updated' if summary.dotnet_changed else 'already present'})")
     for line in summary.runtime_list_output.splitlines():
         print(f"            {line}")
@@ -131,22 +133,26 @@ def cmd_run(args) -> int:
         modfinder_args=modfinder_args,
         use_dnd_fix=not args.no_dnd_fix,
         cache_dir=cache_home() / "wine-dnd",
+        dry_run=args.print_command,
     )
     if args.print_command:
         print(shlex.join(preparation.command))
-        print(f"WINEPREFIX={shlex.quote(preparation.env['WINEPREFIX'])}")
-        if preparation.env.get("DOTNET_ROOT"):
-            print(f"DOTNET_ROOT={shlex.quote(preparation.env['DOTNET_ROOT'])}")
+        for name in ("WINEPREFIX", "DOTNET_ROOT", "WINEFSYNC", "WINEESYNC"):
+            if preparation.env.get(name):
+                print(f"{name}={shlex.quote(preparation.env[name])}")
         print(f"drag-and-drop patch: {preparation.patch_result.message if preparation.patch_result else 'not used'}")
+        if preparation.overlay_problem:
+            print(f"drag-and-drop overlay unavailable: {preparation.overlay_problem}")
         return 0
     if preparation.patch_result and preparation.patch_result.status in {"error", "unrecognized"}:
         print(
             f"modfinder-linux: warning: drag-and-drop workaround inactive: {preparation.patch_result.message}",
             file=sys.stderr,
         )
-    elif preparation.patch_result and preparation.patch_result.usable and not preparation.uses_bwrap:
+    elif preparation.overlay_problem:
         print(
-            "modfinder-linux: warning: bubblewrap (bwrap) was not found; drag-and-drop may fail on multi-monitor layouts",
+            f"modfinder-linux: warning: {preparation.overlay_problem}; "
+            "drag-and-drop may fail on multi-monitor layouts",
             file=sys.stderr,
         )
     exec_launch(preparation)
@@ -210,14 +216,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = subparsers.add_parser("install", help="download/install ModFinder and the private .NET runtime")
     add_resolution_options(install)
-    install.add_argument("--force", action="store_true", help="reinstall even if the current release appears present")
+    install.add_argument("--force", action="store_true", help="reinstall even if the latest release is already installed")
     install.add_argument("--no-desktop", action="store_true", help="do not create an application-menu entry")
     install.set_defaults(func=cmd_install)
 
     run = subparsers.add_parser("run", help="launch ModFinder inside the game's Proton prefix")
     add_resolution_options(run)
     run.add_argument("--no-dnd-fix", action="store_true", help="disable the Wine drag-and-drop patch overlay")
-    run.add_argument("--print-command", action="store_true", help="print the launch command instead of executing it")
+    run.add_argument("--print-command", action="store_true", help="print the launch command without launching or changing anything")
     run.set_defaults(func=cmd_run)
 
     audit = subparsers.add_parser("audit-mods", help="audit installed mod directory names against canonical IDs")

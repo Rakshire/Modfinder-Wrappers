@@ -17,8 +17,8 @@ upstream ModFinder's scope:
 
 - finds the Steam library containing the game instead of assuming `~/.steam`
 - uses the same Proton installation and Proton prefix as the game
-- bootstraps a private, shared Windows .NET Desktop Runtime with checksum
-  verification
+- bootstraps a private, shared Windows .NET Desktop Runtime, verified against
+  Microsoft's published checksums
 - pre-populates ModFinder's auto-detected game path
 - keeps Wine's Steam-library drive letter pointed at the correct library
 - works around the Wine multi-monitor XDnD signed-coordinate bug without
@@ -39,7 +39,7 @@ upstream ModFinder's scope:
 - for Wrath of the Righteous: Unity Mod Manager already installed in the game
 - Rogue Trader normally initializes its bundled Unity Mod Manager data when
   the game is first launched
-- `bubblewrap` (`bwrap`) for the drag-and-drop workaround overlay
+- optional: `bubblewrap` (`bwrap`) for the drag-and-drop workaround overlay
 - network access for the initial ModFinder and .NET downloads
 
 No Python package dependencies are required; the implementation uses only the
@@ -47,19 +47,30 @@ standard library.
 
 ## Platform support
 
-The project has been developed and validated on Nobara Linux, a Fedora-based
-x86_64 distribution.  It intentionally avoids distribution-specific package
-manager operations and system APIs: discovery uses ordinary Steam configuration
-files and XDG directories, ModFinder and .NET are unpacked from upstream zip
-archives, and the game runtime is the Proton/Wine build already managed by
-Steam.
+The project has been developed and validated on a Fedora-based x86_64
+distribution with native Steam, using GE-Proton 11, Proton Experimental, and
+Proton 10.  It intentionally avoids distribution-specific package manager
+operations and system APIs: discovery uses ordinary Steam configuration files
+and XDG directories, ModFinder and .NET are unpacked from upstream zip archives,
+and the game runtime is the Proton/Wine build already managed by Steam.
 
 It should therefore be largely distribution-agnostic across x86_64 Linux
 installations that satisfy the requirements above.  Other distributions have
 not been tested yet, so treat that as expected portability rather than a
-support guarantee.  The optional drag-and-drop overlay additionally depends on
-`bubblewrap` being available and on recognizing the exact Proton `win32u.so`
-binary; unrecognized Proton builds are left untouched.
+support guarantee.  Two parts depend more on the system:
+
+- ModFinder is started with Proton's Wine directly on the host, outside the
+  Steam Linux Runtime container, so Wine needs the host's usual graphics and
+  font libraries.  Distributions with unusual library layouts, such as NixOS,
+  may need extra setup.
+- The optional drag-and-drop overlay needs a working `bubblewrap` and a
+  recognized Proton `win32u.so` binary.  Valve's Proton 10 is currently not
+  recognized, while Proton Experimental and GE-Proton 11 are.  Ubuntu 24.04 and
+  later may block `bubblewrap` by default.  Without the overlay ModFinder still
+  starts, but drag-and-drop can fail on some multi-monitor layouts.
+
+Flatpak and Snap Steam directories are searched, but launching from those
+installations has not been tested.
 
 ## Quick start
 
@@ -81,17 +92,17 @@ For Wrath:
 ./modfinder-linux run wrath-of-the-righteous
 ```
 
-A pip installation also works if you prefer a `modfinder-linux` command outside
-the checkout:
+If you prefer a `modfinder-linux` command outside the checkout, install it with
+[pipx](https://pipx.pypa.io/).  Many distributions block plain
+`pip install --user`.
 
 ```bash
-python3 -m pip install --user .
+pipx install .
 modfinder-linux list
 ```
 
-The source-checkout executable is the primary tested path.  Native, Flatpak,
-and Snap Steam layouts are discovered automatically; if more than one Steam
-installation exists, the one containing the selected game is used.
+The source-checkout executable is the primary tested path.  If more than one
+Steam installation exists, the one containing the selected game is used.
 
 `install` creates an application-menu entry unless `--no-desktop` is passed.
 Short aliases `rt`, `wrath`, and `wotr` are accepted anywhere a game ID is expected.
@@ -111,10 +122,13 @@ modfinder-linux audit-mods GAME [--fix --yes] [--proton-dir PATH]
 Useful examples:
 
 ```bash
-# Explain exactly what would be launched
+# Explain exactly what would be launched, without changing anything
 ./modfinder-linux run rogue-trader --print-command
 
-# Reinstall/update to the latest upstream ModFinder release
+# Update to the latest upstream ModFinder release, if there is a newer one
+./modfinder-linux install rogue-trader
+
+# Reinstall the latest release even if it is already installed
 ./modfinder-linux install rogue-trader --force
 
 # Audit folder names without changing anything
@@ -129,7 +143,9 @@ Useful examples:
 For the selected game, the installer:
 
 1. Discovers Steam, all configured library folders, the game installation, the
-   matching `compatdata/<appid>` prefix, and the configured Proton runtime.
+   matching `compatdata/<appid>` prefix, and the Proton runtime.  Both Valve and
+   custom Proton builds are supported.  The build chosen for the game in Steam
+   is used first, then the build that last ran the game, then Steam's default.
 2. Downloads the latest appropriate ModFinder release:
    - Wrath releases come from `Pathfinder-WOTR-Modding-Community/ModFinder`
    - Rogue Trader releases come from `CasDragon/ModFinder`
@@ -140,7 +156,14 @@ For the selected game, the installer:
    ```
 
    with a `current` symlink used for launching.  Older release directories are
-   retained rather than silently deleted.
+   retained rather than silently deleted.  Upstream does not publish checksums
+   for these downloads, so they rely on HTTPS and GitHub; the SHA-256 of the
+   downloaded archive is recorded for reference.
+
+   With `--app-dir` or an `[apps]` override, files are updated in that directory
+   instead.  Anything overwritten is first copied to a sibling
+   `<directory>.backup-<timestamp>` directory, and a non-empty directory that
+   does not already contain ModFinder is refused.
 4. Downloads the configured Windows .NET runtime and Windows Desktop runtime
    zip files from `builds.dotnet.microsoft.com`, verifies both against
    Microsoft's published SHA-512 checksum file, and installs one shared private
@@ -263,8 +286,14 @@ Common issues:
   then launch the game once.
 - **Rogue Trader UMM missing**: launch Rogue Trader once; its mod infrastructure
   is initialized by the game.
-- **Proton tool not found**: pass `--proton-dir` or configure `[proton]` in the
-  user config.
+- **Proton tool not found**: launch the game once through Steam so its Proton
+  build is recorded, pass `--proton-dir`, or configure `[proton]` in the user
+  config.
+- **`bubblewrap is installed but not permitted to run`**: the distribution
+  blocks unprivileged user namespaces, which is common on Ubuntu 24.04 and
+  later.  ModFinder still runs without the drag-and-drop fix.  To enable the
+  fix, allow `bwrap` through an AppArmor profile as described in your
+  distribution's documentation.
 - **Drag-and-drop canceled**: install `bubblewrap`, confirm `doctor` recognizes
   the Wine runtime, and drop zips specifically on the bottom install strip.
 - **Application entry is stale after moving the repo**: rerun `install` so the

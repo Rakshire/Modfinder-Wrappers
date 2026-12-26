@@ -6,10 +6,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .dotnet import runtime_status, validate_modfinder_runtimeconfig
+from .dotnet import runtime_status, validate_modfinder_runtimeconfig, wine_environment
 from .errors import InstallError, LaunchError
 from .steam import GameContext
-from .wine_dnd import PatchResult, bwrap_path, prepare_win32u_patch
+from .wine_dnd import PatchResult, bwrap_path, bwrap_problem, inspect_win32u_patch, prepare_win32u_patch
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,7 @@ class LaunchPreparation:
     dotnet_source: str | None
     dotnet_windows_root: str | None
     uses_bwrap: bool
+    overlay_problem: str | None = None
 
 
 def validate_for_launch(context: GameContext, app_dir: Path) -> list[str]:
@@ -75,36 +76,38 @@ def prepare_launch(
     modfinder_args: list[str] | None = None,
     use_dnd_fix: bool = True,
     cache_dir: Path | None = None,
+    dry_run: bool = False,
 ) -> LaunchPreparation:
+    """Validate and build the launch command.  dry_run changes nothing on disk."""
     errors = validate_for_launch(context, app_dir)
     if errors:
         raise LaunchError("\n".join(errors))
-    ensure_steam_drive_link(context)
+    if not dry_run:
+        ensure_steam_drive_link(context)
 
     assert context.wine_bin is not None
     modfinder_exe = app_dir / "ModFinder.exe"
     modfinder_win = windows_z_path(modfinder_exe)
-    env = os.environ.copy()
-    env["WINEPREFIX"] = str(context.prefix)
-    env.setdefault("WINEDEBUG", "-all")
     runtime = runtime_status(context.prefix, preferred_version=context.game.dotnet_version)
-    if runtime.ok and runtime.windows_root:
-        env["DOTNET_ROOT"] = runtime.windows_root
+    env = wine_environment(context.prefix, runtime.windows_root if runtime.ok else None)
 
     patch_result: PatchResult | None = None
     command = [str(context.wine_bin), modfinder_win]
     uses_bwrap = False
+    overlay_problem = None
     if (
         use_dnd_fix
         and cache_dir is not None
         and context.win32u_so is not None
         and context.win32u_so.is_file()
     ):
-        patch_result = prepare_win32u_patch(context.win32u_so, cache_dir)
-        bwrap = bwrap_path()
-        if patch_result.usable and bwrap:
+        patch_result = (inspect_win32u_patch if dry_run else prepare_win32u_patch)(context.win32u_so, cache_dir)
+        needs_overlay = patch_result.path is not None
+        if needs_overlay:
+            overlay_problem = bwrap_problem()
+        if needs_overlay and overlay_problem is None:
             command = [
-                bwrap,
+                bwrap_path() or "bwrap",
                 "--dev-bind",
                 "/",
                 "/",
@@ -125,6 +128,7 @@ def prepare_launch(
         dotnet_source=runtime.source if runtime.ok else None,
         dotnet_windows_root=runtime.windows_root if runtime.ok else None,
         uses_bwrap=uses_bwrap,
+        overlay_problem=overlay_problem,
     )
 
 
